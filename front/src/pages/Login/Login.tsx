@@ -5,6 +5,44 @@ import { CURRENT_EMAIL_KEY } from "../../constans/email_key"
 import { AUTH_KEY } from "../../constans/auth_key"
 import { getRegisteredUsers } from "../../helpers/getregusers"
 import { USERS_KEY } from "../../constans/users_key"
+import { z } from "zod"
+
+const emailSchema = z.string().trim().email('Введите корректный email.')
+
+const loginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(6, 'Пароль должен содержать минимум 6 символов.'),
+})
+
+const registrationSchema = z.object({
+  email: emailSchema,
+  nickname: z.string().trim().min(1, 'Введите никнейм.'),
+  password: z.string().min(6, 'Пароль должен содержать минимум 6 символов.'),
+  confirmation: z.string(),
+}).refine((values) => values.password === values.confirmation, {
+  message: 'Пароли не совпадают.',
+  path: ['confirmation'],
+})
+
+const passwordResetSchema = z.object({
+  password: z.string().min(6, 'Новый пароль должен содержать минимум 6 символов.'),
+  confirmation: z.string(),
+}).refine((values) => values.password === values.confirmation, {
+  message: 'Пароли не совпадают.',
+  path: ['confirmation'],
+})
+
+type FieldErrors = Record<string, string>
+
+const getFieldErrors = (issues: z.ZodIssue[]): FieldErrors => issues.reduce<FieldErrors>((errors, issue) => {
+  const field = issue.path[0]
+
+  if (typeof field === 'string' && !errors[field]) {
+    errors[field] = issue.message
+  }
+
+  return errors
+}, {})
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -16,6 +54,7 @@ export function LoginPage() {
   const [confirmation, setConfirmation] = useState('')
   const [remember, setRemember] = useState(true)
   const [error, setError] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [notice, setNotice] = useState('')
 
   const completeAuth = (authenticatedEmail: string) => {
@@ -35,14 +74,18 @@ export function LoginPage() {
 
   const handleEmailSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const normalizedEmail = email.trim().toLowerCase()
+    const emailResult = emailSchema.safeParse(email)
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    if (!emailResult.success) {
+      setFieldErrors(getFieldErrors(emailResult.error.issues))
+      setError('')
       setError('Введите корректный email.')
       return
     }
 
+    const normalizedEmail = emailResult.data.toLowerCase()
     setEmail(normalizedEmail)
+    setFieldErrors({})
     setError('')
     setNotice('')
 
@@ -52,9 +95,18 @@ export function LoginPage() {
 
   const handlePasswordSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const loginResult = loginSchema.safeParse({ email, password })
+
+    if (!loginResult.success) {
+      setFieldErrors(getFieldErrors(loginResult.error.issues))
+      setError('')
+      return
+    }
+
     const user = getRegisteredUsers().find((entry) => entry.email === email)
 
     if (!user || user.password !== password) {
+      setFieldErrors({})
       setError('Проверьте пароль и попробуйте ещё раз.')
       return
     }
@@ -65,6 +117,13 @@ export function LoginPage() {
 
   const handleRegisterSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const registrationResult = registrationSchema.safeParse({ email, nickname, password, confirmation })
+
+    if (!registrationResult.success) {
+      setFieldErrors(getFieldErrors(registrationResult.error.issues))
+      setError('')
+      return
+    }
 
     if (!nickname.trim()) {
       setError('Введите никнейм.')
@@ -84,12 +143,20 @@ export function LoginPage() {
     const users = getRegisteredUsers()
     users.push({ email, nickname: nickname.trim(), password })
     window.localStorage.setItem(USERS_KEY, JSON.stringify(users))
+    setFieldErrors({})
     setError('')
     completeAuth(email)
   }
 
   const handleResetSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const passwordResetResult = passwordResetSchema.safeParse({ password, confirmation })
+
+    if (!passwordResetResult.success) {
+      setFieldErrors(getFieldErrors(passwordResetResult.error.issues))
+      setError('')
+      return
+    }
 
     if (password.length < 6) {
       setError('Новый пароль должен содержать минимум 6 символов.')
@@ -113,6 +180,7 @@ export function LoginPage() {
     window.localStorage.setItem(USERS_KEY, JSON.stringify(users))
     setPassword('')
     setConfirmation('')
+    setFieldErrors({})
     setError('')
     setNotice('Пароль изменён. Теперь войдите с новым паролем.')
     setStep('password')
@@ -121,6 +189,7 @@ export function LoginPage() {
   const resetToEmail = () => {
     setStep('email')
     setError('')
+    setFieldErrors({})
     setNotice('')
     setPassword('')
     setConfirmation('')
@@ -129,6 +198,7 @@ export function LoginPage() {
   const startPasswordReset = () => {
     setStep('reset')
     setError('')
+    setFieldErrors({})
     setNotice('')
     setPassword('')
     setConfirmation('')
@@ -157,6 +227,7 @@ export function LoginPage() {
                   autoFocus
                 />
               </label>
+              {fieldErrors.email && <p className="form-error" role="alert">{fieldErrors.email}</p>}
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="action-button" type="submit">Продолжить с email</button>
             </form>
@@ -183,6 +254,7 @@ export function LoginPage() {
                   autoFocus
                 />
               </label>
+              {fieldErrors.password && <p className="form-error" role="alert">{fieldErrors.password}</p>}
               <label className="checkbox-label">
                 <input
                   type="checkbox"
@@ -221,6 +293,7 @@ export function LoginPage() {
                   autoFocus
                 />
               </label>
+              {fieldErrors.nickname && <p className="form-error" role="alert">{fieldErrors.nickname}</p>}
               <label className="field">
                 <span className="sr-only">Пароль</span>
                 <input
@@ -231,6 +304,7 @@ export function LoginPage() {
                   autoComplete="new-password"
                 />
               </label>
+              {fieldErrors.password && <p className="form-error" role="alert">{fieldErrors.password}</p>}
               <label className="field">
                 <span className="sr-only">Подтверждение пароля</span>
                 <input
@@ -241,6 +315,7 @@ export function LoginPage() {
                   autoComplete="new-password"
                 />
               </label>
+              {fieldErrors.confirmation && <p className="form-error" role="alert">{fieldErrors.confirmation}</p>}
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="action-button" type="submit">Зарегистрироваться</button>
             </form>
@@ -266,6 +341,7 @@ export function LoginPage() {
                   autoFocus
                 />
               </label>
+              {fieldErrors.password && <p className="form-error" role="alert">{fieldErrors.password}</p>}
               <label className="field">
                 <span className="sr-only">Подтверждение пароля</span>
                 <input
@@ -276,6 +352,7 @@ export function LoginPage() {
                   autoComplete="new-password"
                 />
               </label>
+              {fieldErrors.confirmation && <p className="form-error" role="alert">{fieldErrors.confirmation}</p>}
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="action-button" type="submit">Сохранить пароль</button>
             </form>
