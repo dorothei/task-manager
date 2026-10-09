@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using TaskManager.Api.Data;
 using TaskManager.Api.DTOs;
 using TaskManager.Api.Models;
@@ -181,12 +182,173 @@ public sealed class WorkspacesController : ControllerBase
             return NotFound();
         }
 
-        if (!await CanManageAsync(id, userId, cancellationToken))
+        if (!await IsOwnerAsync(id, userId, cancellationToken))
         {
             return Forbid();
         }
 
         dbContext.Workspaces.Remove(workspace);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPost("{id:long}/members")]
+    [ProducesResponseType<WorkspaceMemberResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<WorkspaceMemberResponse>> InviteMember(
+        long id,
+        InviteMemberRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetCurrentUserId(out var userId))
+        {
+            return Unauthorized();
+        }
+
+        if (!await dbContext.Workspaces.AnyAsync(workspace => workspace.Id == id, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var actorRole = await GetMemberRoleAsync(id, userId, cancellationToken);
+        if (actorRole is not (WorkspaceRole.Owner or WorkspaceRole.Admin))
+        {
+            return Forbid();
+        }
+
+        if (request.Role is not { } role)
+        {
+            return BadRequest();
+        }
+
+        if (actorRole == WorkspaceRole.Admin && role == WorkspaceRole.Owner)
+        {
+            return Forbid();
+        }
+
+        if (await dbContext.WorkspaceMembers.AnyAsync(
+                member => member.WorkspaceId == id && member.UserId == request.UserId,
+                cancellationToken))
+        {
+            return Conflict();
+        }
+
+        var member = new WorkspaceMember
+        {
+            WorkspaceId = id,
+            UserId = request.UserId,
+            Role = role
+        };
+
+        dbContext.WorkspaceMembers.Add(member);
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException postgresException
+            && postgresException.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return Conflict();
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is PostgresException postgresException
+            && postgresException.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            return NotFound();
+        }
+
+        var response = new WorkspaceMemberResponse(member.UserId, member.Role, member.JoinedAt);
+        return Created($"/api/workspaces/{id}/members/{member.UserId}", response);
+    }
+
+    [HttpPut("{id:long}/members/{userId:long}")]
+    [ProducesResponseType<WorkspaceMemberResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<WorkspaceMemberResponse>> ChangeMemberRole(
+        long id,
+        long userId,
+        ChangeRoleRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetCurrentUserId(out var currentUserId))
+        {
+            return Unauthorized();
+        }
+
+        if (!await dbContext.Workspaces.AnyAsync(workspace => workspace.Id == id, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var actorRole = await GetMemberRoleAsync(id, currentUserId, cancellationToken);
+        if (actorRole is not (WorkspaceRole.Owner or WorkspaceRole.Admin))
+        {
+            return Forbid();
+        }
+
+        if (request.Role is not { } role)
+        {
+            return BadRequest();
+        }
+
+        var member = await dbContext.WorkspaceMembers
+            .SingleOrDefaultAsync(item => item.WorkspaceId == id && item.UserId == userId, cancellationToken);
+
+        if (member is null)
+        {
+            return NotFound();
+        }
+
+        if (actorRole == WorkspaceRole.Admin
+            && (member.Role == WorkspaceRole.Owner || role == WorkspaceRole.Owner))
+        {
+            return Forbid();
+        }
+
+        member.Role = role;
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return Ok(new WorkspaceMemberResponse(member.UserId, member.Role, member.JoinedAt));
+    }
+
+    [HttpDelete("{id:long}/members/{userId:long}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoveMember(long id, long userId, CancellationToken cancellationToken)
+    {
+        if (!TryGetCurrentUserId(out var currentUserId))
+        {
+            return Unauthorized();
+        }
+
+        if (!await dbContext.Workspaces.AnyAsync(workspace => workspace.Id == id, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var actorRole = await GetMemberRoleAsync(id, currentUserId, cancellationToken);
+        if (actorRole is not (WorkspaceRole.Owner or WorkspaceRole.Admin))
+        {
+            return Forbid();
+        }
+
+        var member = await dbContext.WorkspaceMembers
+            .SingleOrDefaultAsync(item => item.WorkspaceId == id && item.UserId == userId, cancellationToken);
+
+        if (member is null)
+        {
+            return NotFound();
+        }
+
+        dbContext.WorkspaceMembers.Remove(member);
         await dbContext.SaveChangesAsync(cancellationToken);
         return NoContent();
     }
@@ -213,6 +375,22 @@ public sealed class WorkspacesController : ControllerBase
                 && member.UserId == userId
                 && (member.Role == WorkspaceRole.Owner || member.Role == WorkspaceRole.Admin),
             cancellationToken);
+
+    private Task<bool> IsOwnerAsync(long workspaceId, long userId, CancellationToken cancellationToken) =>
+        dbContext.WorkspaceMembers.AnyAsync(
+            member => member.WorkspaceId == workspaceId
+                && member.UserId == userId
+                && member.Role == WorkspaceRole.Owner,
+            cancellationToken);
+
+    private Task<WorkspaceRole?> GetMemberRoleAsync(
+        long workspaceId,
+        long userId,
+        CancellationToken cancellationToken) =>
+        dbContext.WorkspaceMembers
+            .Where(member => member.WorkspaceId == workspaceId && member.UserId == userId)
+            .Select(member => (WorkspaceRole?)member.Role)
+            .SingleOrDefaultAsync(cancellationToken);
 
     private static WorkspaceResponse ToResponse(Workspace workspace) => new(
         workspace.Id,
