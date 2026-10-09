@@ -12,10 +12,10 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
 {
     [HttpGet]
     public async Task<ActionResult<IEnumerable<ProjectTask>>> List(
-        [FromQuery] Guid projectId,
+        [FromQuery] long projectId,
         [FromQuery] TaskManager.Api.Models.TaskStatus? status,
         [FromQuery] TaskPriority? priority,
-        [FromQuery] Guid? assigneeId,
+        [FromQuery] long? assigneeId,
         [FromQuery] string[]? tags,
         [FromQuery] DateTimeOffset? deadlineFrom,
         [FromQuery] DateTimeOffset? deadlineTo,
@@ -48,8 +48,8 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
         return Ok(await query.OrderBy(x => x.Deadline).ThenBy(x => x.Priority).ToListAsync(ct));
     }
 
-    [HttpGet("{id:guid}")]
-    public async Task<ActionResult<ProjectTask>> Get(Guid id, CancellationToken ct)
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<ProjectTask>> Get(long id, CancellationToken ct)
     {
         var task = await db
             .Tasks.AsNoTracking()
@@ -65,37 +65,48 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
         CancellationToken ct
     )
     {
+        if (!TryGetActorId(out var actorId))
+            return Unauthorized();
+
         try
         {
-            var task = await service.CreateAsync(request, ActorId(), ct);
+            var task = await service.CreateAsync(request, actorId, ct);
             return CreatedAtAction(nameof(Get), new { id = task.Id }, task);
         }
         catch (KeyNotFoundException e) { return NotFound(new { message = e.Message }); }
         catch (InvalidOperationException e) { return BadRequest(new { message = e.Message }); }
     }
 
-    [HttpPatch("{id:guid}")]
+    [HttpPatch("{id:long}")]
     public async Task<ActionResult<ProjectTask>> Update(
-        Guid id,
+        long id,
         UpdateTaskRequest request,
         CancellationToken ct
     )
     {
+        if (!TryGetActorId(out var actorId))
+            return Unauthorized();
+
         try
         {
-            var task = await service.UpdateAsync(id, request, ActorId(), ct);
+            var task = await service.UpdateAsync(id, request, actorId, ct);
             return task is null ? NotFound() : Ok(task);
         }
         catch (InvalidOperationException e) { return BadRequest(new { message = e.Message }); }
     }
 
-    [HttpDelete("{id:guid}")]
-    public async Task<IActionResult> Delete(Guid id, CancellationToken ct) =>
-        await service.DeleteAsync(id, ActorId(), ct) ? NoContent() : NotFound();
+    [HttpDelete("{id:long}")]
+    public async Task<IActionResult> Delete(long id, CancellationToken ct)
+    {
+        if (!TryGetActorId(out var actorId))
+            return Unauthorized();
 
-    [HttpGet("{id:guid}/history")]
+        return await service.DeleteAsync(id, actorId, ct) ? NoContent() : NotFound();
+    }
+
+    [HttpGet("{id:long}/history")]
     public async Task<ActionResult<IEnumerable<TaskHistoryDto>>> History(
-        Guid id,
+        long id,
         CancellationToken ct
     )
     {
@@ -105,12 +116,12 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
             await db
                 .TaskHistory.AsNoTracking()
                 .Where(x => x.TaskId == id)
-                .OrderByDescending(x => x.ChangedAt)
+                .OrderByDescending(x => x.CreatedAt)
                 .Select(x => new TaskHistoryDto(
                     x.Id,
-                    x.ChangedById,
-                    x.ChangedAt,
-                    x.FieldName,
+                    x.UserId,
+                    x.CreatedAt,
+                    x.Field,
                     x.OldValue,
                     x.NewValue
                 ))
@@ -118,6 +129,6 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
         );
     }
 
-    private Guid ActorId() =>
-        Guid.TryParse(Request.Headers["X-User-Id"], out var id) ? id : Guid.Empty;
+    private bool TryGetActorId(out long actorId) =>
+        long.TryParse(Request.Headers["X-User-Id"], out actorId) && actorId > 0;
 }

@@ -15,6 +15,8 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
 dataSourceBuilder.MapEnum<WorkspaceRole>("workspace_role");
 dataSourceBuilder.MapEnum<ProjectStatus>("project_status");
+dataSourceBuilder.MapEnum<TaskManager.Api.Models.TaskStatus>("task_status");
+dataSourceBuilder.MapEnum<TaskPriority>("task_priority");
 var dataSource = dataSourceBuilder.Build();
 
 builder.Services.AddSingleton(dataSource);
@@ -23,10 +25,6 @@ builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
-builder.Services.AddControllers();
-builder.Services.AddDbContext<TaskManager.Api.Data.TaskManagerDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")
-        ?? "Host=localhost;Database=taskmanager;Username=postgres;Password=postgres"));
 builder.Services.AddScoped<TaskManager.Api.Services.TaskService>();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();

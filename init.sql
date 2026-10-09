@@ -158,6 +158,7 @@ CREATE TABLE tasks (
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     parent_task_id  BIGINT,
     tags            TEXT[] NOT NULL DEFAULT '{}',
+    progress        DOUBLE PRECISION NOT NULL DEFAULT 0,
     estimate        NUMERIC(8, 2),
 
     CONSTRAINT fk_tasks_project
@@ -184,7 +185,10 @@ CREATE TABLE tasks (
         CHECK (parent_task_id IS NULL OR parent_task_id <> id),
 
     CONSTRAINT chk_task_estimate
-        CHECK (estimate IS NULL OR estimate >= 0)
+        CHECK (estimate IS NULL OR estimate >= 0),
+
+    CONSTRAINT chk_task_progress
+        CHECK (progress >= 0 AND progress <= 100)
 );
 
 CREATE INDEX idx_tasks_project_id

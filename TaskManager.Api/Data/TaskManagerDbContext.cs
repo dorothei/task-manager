@@ -19,6 +19,20 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
     {
         modelBuilder.HasPostgresEnum<WorkspaceRole>("workspace_role");
         modelBuilder.HasPostgresEnum<ProjectStatus>("project_status");
+        modelBuilder.HasPostgresEnum<TaskManager.Api.Models.TaskStatus>("task_status");
+        modelBuilder.HasPostgresEnum<TaskPriority>("task_priority");
+
+        modelBuilder.Entity<User>(entity =>
+        {
+            entity.ToTable("users");
+            entity.HasKey(user => user.Id);
+            entity.Property(user => user.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(user => user.Name).HasColumnName("name").HasMaxLength(100).IsRequired();
+            entity.Property(user => user.Email).HasColumnName("email").HasMaxLength(255).IsRequired();
+            entity.Property(user => user.PasswordHash).HasColumnName("password_hash").IsRequired();
+            entity.Property(user => user.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            entity.Property(user => user.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+        });
 
         // Конфигурация Workspaces
         modelBuilder.Entity<Workspace>(entity =>
@@ -79,13 +93,31 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
         {
             entity.ToTable("tasks");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(x => x.ProjectId).HasColumnName("project_id");
+            entity.Property(x => x.Title).HasColumnName("title").HasMaxLength(255).IsRequired();
+            entity.Property(x => x.Description).HasColumnName("description");
+            entity.Property(x => x.Status).HasColumnName("status")
+                .HasDefaultValue(TaskManager.Api.Models.TaskStatus.Backlog);
+            entity.Property(x => x.Priority).HasColumnName("priority").HasDefaultValue(TaskPriority.Medium);
+            entity.Property(x => x.AssigneeId).HasColumnName("assignee_id");
+            entity.Property(x => x.CreatedById).HasColumnName("reporter_id");
+            entity.Property(x => x.Deadline).HasColumnName("due_date");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            entity.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
+            entity.Property(x => x.ParentTaskId).HasColumnName("parent_task_id");
             entity.HasIndex(x => new { x.ProjectId, x.Status });
             entity.HasIndex(x => new { x.ProjectId, x.Priority });
-            entity.Property(x => x.Tags).HasColumnType("text[]");
-            entity.Property(x => x.Status).HasConversion<string>();
-            entity.Property(x => x.Priority).HasConversion<string>();
+            entity.Property(x => x.Tags).HasColumnName("tags").HasColumnType("text[]");
+            entity.Property(x => x.Progress).HasColumnName("progress").HasDefaultValue(0);
+            entity.HasOne<Project>().WithMany().HasForeignKey(x => x.ProjectId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.AssigneeId)
+                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.CreatedById)
+                .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(x => x.ParentTask).WithMany(x => x.Subtasks)
-                .HasForeignKey(x => x.ParentTaskId).OnDelete(DeleteBehavior.Restrict);
+                .HasForeignKey(x => x.ParentTaskId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // Конфигурация TaskHistory от коллеги
@@ -93,19 +125,35 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
         {
             entity.ToTable("task_history");
             entity.HasKey(x => x.Id);
-            entity.HasIndex(x => new { x.TaskId, x.ChangedAt });
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(x => x.TaskId).HasColumnName("task_id");
+            entity.Property(x => x.UserId).HasColumnName("user_id");
+            entity.Property(x => x.Field).HasColumnName("field").HasMaxLength(100).IsRequired();
+            entity.Property(x => x.OldValue).HasColumnName("old_value");
+            entity.Property(x => x.NewValue).HasColumnName("new_value");
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            entity.HasIndex(x => new { x.TaskId, x.CreatedAt });
             entity.HasOne(x => x.Task).WithMany(x => x.History)
                 .HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         // Конфигурация TaskComment от коллеги
         modelBuilder.Entity<TaskComment>(entity =>
         {
-            entity.ToTable("task_comments");
+            entity.ToTable("comments");
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
+            entity.Property(x => x.TaskId).HasColumnName("task_id");
+            entity.Property(x => x.UserId).HasColumnName("user_id");
+            entity.Property(x => x.Content).HasColumnName("content").IsRequired();
+            entity.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
             entity.HasIndex(x => new { x.TaskId, x.CreatedAt });
             entity.HasOne(x => x.Task).WithMany(x => x.Comments)
                 .HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<User>().WithMany().HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 }

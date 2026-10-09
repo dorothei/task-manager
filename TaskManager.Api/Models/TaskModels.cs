@@ -1,13 +1,15 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace TaskManager.Api.Models;
 
 public enum TaskStatus
 {
+    Backlog,
     Todo,
     InProgress,
+    Review,
     Done,
-    Cancelled
 }
 
 public enum TaskPriority
@@ -15,49 +17,37 @@ public enum TaskPriority
     Low,
     Medium,
     High,
-    Urgent
+    Critical
 }
 
 public class ProjectTask
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid ProjectId { get; set; }
-    public Guid? ParentTaskId { get; set; }
-    public ProjectTask? ParentTask { get; set; }
+    public long Id { get; set; }
+    public long ProjectId { get; set; }
+    public long? ParentTaskId { get; set; }
+    [JsonIgnore] public ProjectTask? ParentTask { get; set; }
     public ICollection<ProjectTask> Subtasks { get; set; } = new List<ProjectTask>();
     [Required, MaxLength(300)] public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public TaskStatus Status { get; set; } = TaskStatus.Todo;
+    public TaskStatus Status { get; set; } = TaskStatus.Backlog;
     public TaskPriority Priority { get; set; } = TaskPriority.Medium;
-    public Guid? AssigneeId { get; set; }
+    public long? AssigneeId { get; set; }
     public DateTimeOffset? Deadline { get; set; }
     [Range(0, 100)] public double Progress { get; set; }
     public string[] Tags { get; set; } = Array.Empty<string>();
-    public Guid CreatedById { get; set; }
+    public long CreatedById { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public ICollection<TaskHistory> History { get; set; } = new List<TaskHistory>();
     public ICollection<TaskComment> Comments { get; set; } = new List<TaskComment>();
 }
 
-public class TaskHistory
-{
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid TaskId { get; set; }
-    public ProjectTask? Task { get; set; }
-    public Guid ChangedById { get; set; }
-    public DateTimeOffset ChangedAt { get; set; } = DateTimeOffset.UtcNow;
-    [Required, MaxLength(100)] public string FieldName { get; set; } = string.Empty;
-    public string? OldValue { get; set; }
-    public string? NewValue { get; set; }
-}
-
 public class TaskComment
 {
-    public Guid Id { get; set; } = Guid.NewGuid();
-    public Guid TaskId { get; set; }
-    public ProjectTask? Task { get; set; }
-    public Guid AuthorId { get; set; }
-    [Required, MaxLength(5000)] public string Body { get; set; } = string.Empty;
+    public long Id { get; set; }
+    public long TaskId { get; set; }
+    [JsonIgnore] public ProjectTask Task { get; set; } = null!;
+    public long UserId { get; set; }
+    [Required, MaxLength(5000)] public string Content { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

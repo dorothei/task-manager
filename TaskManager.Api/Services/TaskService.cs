@@ -8,7 +8,7 @@ namespace TaskManager.Api.Services;
 
 public class TaskService(TaskManagerDbContext db)
 {
-    public async Task<ProjectTask> CreateAsync(CreateTaskRequest request, Guid actorId, CancellationToken ct)
+    public async Task<ProjectTask> CreateAsync(CreateTaskRequest request, long actorId, CancellationToken ct)
     {
         if (request.ParentTaskId is not null)
         {
@@ -41,7 +41,7 @@ public class TaskService(TaskManagerDbContext db)
         return task;
     }
 
-    public async Task<ProjectTask?> UpdateAsync(Guid id, UpdateTaskRequest request, Guid actorId, CancellationToken ct)
+    public async Task<ProjectTask?> UpdateAsync(long id, UpdateTaskRequest request, long actorId, CancellationToken ct)
     {
         var task = await db.Tasks
             .Include(x => x.Subtasks)
@@ -64,7 +64,7 @@ public class TaskService(TaskManagerDbContext db)
         if (request.Description is not null) Change("description", task.Description, request.Description, () => task.Description = request.Description);
         if (request.Status is not null) Change("status", task.Status, request.Status.Value, () => task.Status = request.Status.Value);
         if (request.Priority is not null) Change("priority", task.Priority, request.Priority.Value, () => task.Priority = request.Priority.Value);
-        if (request.AssigneeId is not null) Change<Guid?>("assigneeId", task.AssigneeId, request.AssigneeId, () => task.AssigneeId = request.AssigneeId);
+        if (request.AssigneeId is not null) Change<long?>("assigneeId", task.AssigneeId, request.AssigneeId, () => task.AssigneeId = request.AssigneeId);
         if (request.Deadline is not null) Change<DateTimeOffset?>("deadline", task.Deadline, request.Deadline, () => task.Deadline = request.Deadline);
         if (request.Progress is not null && (task.Subtasks == null || task.Subtasks.Count == 0)) 
             Change("progress", task.Progress, (double)request.Progress.Value, () => task.Progress = (double)request.Progress.Value);
@@ -81,7 +81,7 @@ public class TaskService(TaskManagerDbContext db)
         return task;
     }
 
-    public async Task<bool> DeleteAsync(Guid id, Guid actorId, CancellationToken ct)
+    public async Task<bool> DeleteAsync(long id, long actorId, CancellationToken ct)
     {
         var task = await db.Tasks.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (task is null)
@@ -93,7 +93,7 @@ public class TaskService(TaskManagerDbContext db)
         return true;
     }
 
-    public async Task RecalculateParentsAsync(Guid? parentId, Guid actorId, CancellationToken ct)
+    public async Task RecalculateParentsAsync(long? parentId, long actorId, CancellationToken ct)
     {
         var currentParentId = parentId;
         while (currentParentId is not null)
@@ -121,7 +121,7 @@ public class TaskService(TaskManagerDbContext db)
         }
     }
 
-    private async Task<int> GetDepthAsync(Guid id, CancellationToken ct)
+    private async Task<int> GetDepthAsync(long id, CancellationToken ct)
     {
         var depth = 0;
         var current = await db.Tasks.AsNoTracking().SingleAsync(x => x.Id == id, ct);
@@ -142,9 +142,16 @@ public class TaskService(TaskManagerDbContext db)
     private static string? Serialize<T>(T value) =>
         value is null ? null : value is string s ? s : JsonSerializer.Serialize(value);
 
-    private static void AddHistory(ProjectTask task, Guid actorId, string field, string? oldValue, string? newValue)
+    private static void AddHistory(ProjectTask task, long actorId, string field, string? oldValue, string? newValue)
     {
         task.History ??= new List<TaskHistory>();
-        task.History.Add(new TaskHistory { TaskId = task.Id, ChangedById = actorId, FieldName = field, OldValue = oldValue, NewValue = newValue });
+        task.History.Add(new TaskHistory
+        {
+            Task = task,
+            UserId = actorId,
+            Field = field,
+            OldValue = oldValue,
+            NewValue = newValue
+        });
     }
 }
