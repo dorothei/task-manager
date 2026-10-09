@@ -1,0 +1,1 @@
+export type AuthStep = 'email' | 'password' | 'register' | 'reset'
