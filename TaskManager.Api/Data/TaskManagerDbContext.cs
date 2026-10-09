@@ -5,15 +5,22 @@ namespace TaskManager.Api.Data;
 
 public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> options) : DbContext(options)
 {
+    // Твои таблицы (Workspaces и Projects)
     public DbSet<Workspace> Workspaces => Set<Workspace>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
     public DbSet<Project> Projects => Set<Project>();
+
+    // Таблицы коллеги (Tasks, History, Comments)
+    public DbSet<ProjectTask> Tasks => Set<ProjectTask>();
+    public DbSet<TaskHistory> TaskHistory => Set<TaskHistory>();
+    public DbSet<TaskComment> TaskComments => Set<TaskComment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasPostgresEnum<WorkspaceRole>("workspace_role");
         modelBuilder.HasPostgresEnum<ProjectStatus>("project_status");
 
+        // Конфигурация Workspaces
         modelBuilder.Entity<Workspace>(entity =>
         {
             entity.ToTable("workspaces");
@@ -26,6 +33,7 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
             entity.Property(workspace => workspace.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
         });
 
+        // Конфигурация WorkspaceMembers
         modelBuilder.Entity<WorkspaceMember>(entity =>
         {
             entity.ToTable("workspace_members");
@@ -42,6 +50,7 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // Конфигурация Projects
         modelBuilder.Entity<Project>(entity =>
         {
             entity.ToTable("projects");
@@ -63,6 +72,40 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
             entity.ToTable(table => table.HasCheckConstraint(
                 "chk_project_dates",
                 "deadline IS NULL OR start_date IS NULL OR deadline >= start_date"));
+        });
+
+        // Конфигурация Tasks от коллеги
+        modelBuilder.Entity<ProjectTask>(entity =>
+        {
+            entity.ToTable("tasks");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.ProjectId, x.Status });
+            entity.HasIndex(x => new { x.ProjectId, x.Priority });
+            entity.Property(x => x.Tags).HasColumnType("text[]");
+            entity.Property(x => x.Status).HasConversion<string>();
+            entity.Property(x => x.Priority).HasConversion<string>();
+            entity.HasOne(x => x.ParentTask).WithMany(x => x.Subtasks)
+                .HasForeignKey(x => x.ParentTaskId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // Конфигурация TaskHistory от коллеги
+        modelBuilder.Entity<TaskHistory>(entity =>
+        {
+            entity.ToTable("task_history");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.TaskId, x.ChangedAt });
+            entity.HasOne(x => x.Task).WithMany(x => x.History)
+                .HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // Конфигурация TaskComment от коллеги
+        modelBuilder.Entity<TaskComment>(entity =>
+        {
+            entity.ToTable("task_comments");
+            entity.HasKey(x => x.Id);
+            entity.HasIndex(x => new { x.TaskId, x.CreatedAt });
+            entity.HasOne(x => x.Task).WithMany(x => x.Comments)
+                .HasForeignKey(x => x.TaskId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
