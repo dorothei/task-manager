@@ -31,7 +31,7 @@ public class ProjectTask
     public TaskPriority Priority { get; set; } = TaskPriority.Medium;
     public Guid? AssigneeId { get; set; }
     public DateTimeOffset? Deadline { get; set; }
-    [Range(0, 100)] public decimal Progress { get; set; }
+    [Range(0, 100)] public double Progress { get; set; }
     public string[] Tags { get; set; } = Array.Empty<string>();
     public Guid CreatedById { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
