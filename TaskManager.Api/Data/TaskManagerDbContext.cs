@@ -7,6 +7,8 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
 {
     // Твои таблицы (Workspaces и Projects)
     public DbSet<Workspace> Workspaces => Set<Workspace>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<WorkspaceMember> WorkspaceMembers => Set<WorkspaceMember>();
     public DbSet<Project> Projects => Set<Project>();
 
