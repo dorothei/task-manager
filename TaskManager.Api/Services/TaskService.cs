@@ -64,10 +64,10 @@ public class TaskService(TaskManagerDbContext db)
         if (request.Description is not null) Change("description", task.Description, request.Description, () => task.Description = request.Description);
         if (request.Status is not null) Change("status", task.Status, request.Status.Value, () => task.Status = request.Status.Value);
         if (request.Priority is not null) Change("priority", task.Priority, request.Priority.Value, () => task.Priority = request.Priority.Value);
-        if (request.AssigneeId is not null) Change("assigneeId", task.AssigneeId, request.AssigneeId, () => task.AssigneeId = request.AssigneeId);
-        if (request.Deadline is not null) Change("deadline", task.Deadline, request.Deadline, () => task.Deadline = request.Deadline);
+        if (request.AssigneeId is not null) Change<Guid?>("assigneeId", task.AssigneeId, request.AssigneeId, () => task.AssigneeId = request.AssigneeId);
+        if (request.Deadline is not null) Change<DateTimeOffset?>("deadline", task.Deadline, request.Deadline, () => task.Deadline = request.Deadline);
         if (request.Progress is not null && (task.Subtasks == null || task.Subtasks.Count == 0)) 
-            Change("progress", task.Progress, request.Progress.Value, () => task.Progress = request.Progress.Value);
+            Change("progress", task.Progress, (double)request.Progress.Value, () => task.Progress = (double)request.Progress.Value);
         if (request.Tags is not null) Change("tags", task.Tags, NormalizeTags(request.Tags), () => task.Tags = NormalizeTags(request.Tags));
         
         if (changes.Count > 0)
