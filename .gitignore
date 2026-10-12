@@ -44,6 +44,11 @@ ScaffoldingReadMe.txt
 *~
 CodeCoverage/
 
+# Local SQLite database
+TaskManager.Api/*.db
+TaskManager.Api/*.db-shm
+TaskManager.Api/*.db-wal
+
 # MSBuild Binary and Structured Log
 *.binlog
 

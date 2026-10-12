@@ -1,19 +1,34 @@
-import { useState, FormEvent } from "react"
-import { useNavigate, useParams, Navigate, Link } from "react-router-dom"
-import { Modal } from "../../components/Modal"
-import { AUTH_KEY } from "../../constans/auth_key"
-import { CURRENT_EMAIL_KEY } from "../../constans/email_key"
-import { getWorkspaces } from "../../helpers/getworkpaces"
-import { saveWorkspaces } from "../../helpers/saveworkspaces"
-import { MemberRole } from "../../types/member"
-import { Task } from "../../types/task"
-import { Workspace } from "../../types/workspace"
-import { WorkspaceTab } from "../../types/workspacetab"
+import { FormEvent, useEffect, useState } from 'react'
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { api, toTaskView, toWorkspaceView } from '../../api/api'
+import { Modal } from '../../components/Modal'
+import { AUTH_KEY } from '../../constans/auth_key'
+import { CURRENT_EMAIL_KEY } from '../../constans/email_key'
+import { MemberRole } from '../../types/member'
+import { Task } from '../../types/task'
+import { Workspace } from '../../types/workspace'
+import { WorkspaceTab } from '../../types/workspacetab'
+
+const statusToApi = {
+  todo: 'Todo',
+  in_progress: 'InProgress',
+  done: 'Done',
+} as const
+
+const roleToApi = {
+  owner: 'Owner',
+  admin: 'Admin',
+  member: 'Member',
+  viewer: 'Viewer',
+} as const
 
 export function WorkspaceDetailPage() {
   const navigate = useNavigate()
   const { workspaceId } = useParams()
-  const [workspace, setWorkspace] = useState(() => getWorkspaces().find((entry) => entry.id === workspaceId))
+  const numericWorkspaceId = Number(workspaceId)
+  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [projectId, setProjectId] = useState<number | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('tasks')
   const [isTaskOpen, setIsTaskOpen] = useState(false)
   const [isMemberOpen, setIsMemberOpen] = useState(false)
@@ -25,18 +40,30 @@ export function WorkspaceDetailPage() {
   const [memberRole, setMemberRole] = useState<MemberRole>('member')
   const [error, setError] = useState('')
 
-  const updateWorkspace = (update: (current: Workspace) => Workspace) => {
-    if (!workspace) return
-    const nextWorkspaces = getWorkspaces().map((entry) => (
-      entry.id === workspace.id ? update(entry) : entry
-    ))
-    saveWorkspaces(nextWorkspaces)
-    setWorkspace(nextWorkspaces.find((entry) => entry.id === workspace.id))
-  }
+  useEffect(() => {
+    let active = true
+    if (!Number.isInteger(numericWorkspaceId) || numericWorkspaceId <= 0) {
+      setIsLoading(false)
+      return
+    }
 
-  if (!workspace) {
-    return <Navigate to="/workspaces" replace />
-  }
+    Promise.all([api.getWorkspace(numericWorkspaceId), api.getProjects(numericWorkspaceId)])
+      .then(async ([apiWorkspace, projects]) => {
+        const firstProject = projects[0]
+        const tasks = firstProject ? await api.listTasks(firstProject.id) : []
+        if (!active) return
+        setProjectId(firstProject?.id ?? null)
+        setWorkspace(toWorkspaceView(apiWorkspace, tasks))
+      })
+      .catch((requestError: Error) => {
+        if (active) setError(requestError.message)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
+    return () => { active = false }
+  }, [numericWorkspaceId])
 
   const handleLogout = () => {
     window.localStorage.removeItem(AUTH_KEY)
@@ -45,87 +72,131 @@ export function WorkspaceDetailPage() {
     navigate('/login', { replace: true })
   }
 
-  const handleCreateTask = (event: FormEvent<HTMLFormElement>) => {
+  const handleCreateTask = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-
-    if (!taskTitle.trim()) {
+    if (!workspace || !taskTitle.trim()) {
       setError('Введите название задачи.')
       return
     }
 
-    updateWorkspace((current) => ({
-      ...current,
-      tasks: [...current.tasks, {
-        id: crypto.randomUUID(),
+    try {
+      let currentProjectId = projectId
+      if (!currentProjectId) {
+        const project = await api.createProject(numericWorkspaceId, { name: 'Общие задачи' })
+        currentProjectId = project.id
+        setProjectId(currentProjectId)
+      }
+
+      const assigneeId = Number(taskAssignee)
+      const created = await api.createTask({
         title: taskTitle.trim(),
-        description: taskDescription.trim(),
-        status: 'todo',
-        assigneeEmail: taskAssignee,
-      }],
-    }))
-    setTaskTitle('')
-    setTaskDescription('')
-    setTaskAssignee('')
-    setError('')
-    setIsTaskOpen(false)
+        description: taskDescription.trim() || undefined,
+        projectId: currentProjectId,
+        ...(Number.isInteger(assigneeId) && assigneeId > 0 ? { assigneeId } : {}),
+      })
+      setWorkspace((current) => current ? { ...current, tasks: [...current.tasks, toTaskView(created)] } : current)
+      setTaskTitle('')
+      setTaskDescription('')
+      setTaskAssignee('')
+      setError('')
+      setIsTaskOpen(false)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось создать задачу.')
+    }
   }
 
-  const handleAddMember = (event: FormEvent<HTMLFormElement>) => {
+  const handleAddMember = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const normalizedEmail = memberEmail.trim().toLowerCase()
-
-    if (!memberName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setError('Введите имя и корректный email участника.')
+    const userId = Number(memberEmail.trim())
+    if (!memberName.trim() || !Number.isInteger(userId) || userId <= 0) {
+      setError('Введите имя и положительный ID пользователя.')
       return
     }
 
-    if (workspace.members.some((member) => member.email === normalizedEmail)) {
-      setError('Этот участник уже добавлен.')
-      return
+    try {
+      const created = await api.inviteMember(numericWorkspaceId, { userId, role: roleToApi[memberRole] as 'Admin' | 'Member' | 'Viewer' })
+      setWorkspace((current) => current ? {
+        ...current,
+        members: [...current.members, {
+          id: String(created.userId),
+          userId: created.userId,
+          email: `Пользователь #${created.userId}`,
+          nickname: memberName.trim(),
+          role: created.role.toLowerCase() as MemberRole,
+        }],
+      } : current)
+      setMemberName('')
+      setMemberEmail('')
+      setMemberRole('member')
+      setError('')
+      setIsMemberOpen(false)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось добавить участника.')
     }
-
-    updateWorkspace((current) => ({
-      ...current,
-      members: [...current.members, {
-        id: crypto.randomUUID(),
-        email: normalizedEmail,
-        nickname: memberName.trim(),
-        role: memberRole,
-      }],
-    }))
-    setMemberName('')
-    setMemberEmail('')
-    setMemberRole('member')
-    setError('')
-    setIsMemberOpen(false)
   }
 
-  const handleTaskStatusChange = (taskId: string, status: Task['status']) => {
-    updateWorkspace((current) => ({
-      ...current,
-      tasks: current.tasks.map((task) => task.id === taskId ? { ...task, status } : task),
-    }))
+  const handleTaskStatusChange = async (task: Task, status: Task['status']) => {
+    try {
+      const updated = await api.updateTask(task.apiId, { status: statusToApi[status] })
+      setWorkspace((current) => current ? {
+        ...current,
+        tasks: current.tasks.map((item) => item.apiId === task.apiId ? toTaskView(updated) : item),
+      } : current)
+      setError('')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось изменить статус задачи.')
+    }
   }
 
-  const handleMemberRoleChange = (memberId: string, role: MemberRole) => {
-    updateWorkspace((current) => ({
-      ...current,
-      members: current.members.map((member) => member.id === memberId ? { ...member, role } : member),
-    }))
+  const handleMemberRoleChange = async (userId: number, role: MemberRole) => {
+    try {
+      const updated = await api.changeMemberRole(numericWorkspaceId, userId, roleToApi[role])
+      setWorkspace((current) => current ? {
+        ...current,
+        members: current.members.map((member) => member.userId === userId
+          ? { ...member, role: updated.role.toLowerCase() as MemberRole }
+          : member),
+      } : current)
+      setError('')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось изменить роль.')
+    }
   }
 
-  const handleRemoveMember = (memberId: string) => {
-    updateWorkspace((current) => ({
-      ...current,
-      members: current.members.filter((member) => member.id !== memberId),
-    }))
+  const handleRemoveMember = async (userId: number) => {
+    try {
+      await api.removeMember(numericWorkspaceId, userId)
+      setWorkspace((current) => current ? {
+        ...current,
+        members: current.members.filter((member) => member.userId !== userId),
+      } : current)
+      setError('')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось удалить участника.')
+    }
   }
 
-  const handleRemoveTask = (taskId: string) => {
-    updateWorkspace((current) => ({
-      ...current,
-      tasks: current.tasks.filter((task) => task.id !== taskId),
-    }))
+  const handleRemoveTask = async (taskId: number) => {
+    try {
+      await api.deleteTask(taskId)
+      setWorkspace((current) => current ? {
+        ...current,
+        tasks: current.tasks.filter((task) => task.apiId !== taskId),
+      } : current)
+      setError('')
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось удалить задачу.')
+    }
+  }
+
+  if (isLoading) {
+    return <main className="workspace-main"><p>Загрузка...</p></main>
+  }
+
+  if (!workspace) {
+    return error
+      ? <main className="workspace-main"><p className="form-error" role="alert">{error}</p></main>
+      : <Navigate to="/workspaces" replace />
   }
 
   return (
@@ -153,36 +224,19 @@ export function WorkspaceDetailPage() {
 
         <div className="workspace-toolbar">
           <div className="tab-list" role="tablist" aria-label="Разделы пространства">
-            <button
-              className={activeTab === 'tasks' ? 'tab-button is-active' : 'tab-button'}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'tasks'}
-              onClick={() => setActiveTab('tasks')}
-            >
+            <button className={activeTab === 'tasks' ? 'tab-button is-active' : 'tab-button'} type="button" role="tab" aria-selected={activeTab === 'tasks'} onClick={() => setActiveTab('tasks')}>
               Задачи <span>{workspace.tasks.length}</span>
             </button>
-            <button
-              className={activeTab === 'members' ? 'tab-button is-active' : 'tab-button'}
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'members'}
-              onClick={() => setActiveTab('members')}
-            >
+            <button className={activeTab === 'members' ? 'tab-button is-active' : 'tab-button'} type="button" role="tab" aria-selected={activeTab === 'members'} onClick={() => setActiveTab('members')}>
               Участники <span>{workspace.members.length}</span>
             </button>
           </div>
-          <button
-            className="secondary-button"
-            type="button"
-            onClick={() => {
-              setError('')
-              activeTab === 'tasks' ? setIsTaskOpen(true) : setIsMemberOpen(true)
-            }}
-          >
+          <button className="secondary-button" type="button" onClick={() => { setError(''); activeTab === 'tasks' ? setIsTaskOpen(true) : setIsMemberOpen(true) }}>
             {activeTab === 'tasks' ? 'Добавить задачу' : 'Добавить участника'}
           </button>
         </div>
+
+        {error && <p className="form-error" role="alert">{error}</p>}
 
         {activeTab === 'tasks' && (
           <section className="data-section" aria-label="Задачи пространства">
@@ -190,14 +244,12 @@ export function WorkspaceDetailPage() {
               <div className="section-empty">
                 <h2>Задач пока нет</h2>
                 <p>Добавьте первую задачу для команды.</p>
-                <button className="text-action" type="button" onClick={() => setIsTaskOpen(true)}>
-                  Добавить задачу
-                </button>
+                <button className="text-action" type="button" onClick={() => setIsTaskOpen(true)}>Добавить задачу</button>
               </div>
             ) : (
               <div className="task-list">
                 {workspace.tasks.map((task) => (
-                  <article className="task-row" key={task.id}>
+                  <article className="task-row" key={task.apiId}>
                     <div className="task-copy">
                       <h2>{task.title}</h2>
                       {task.description && <p>{task.description}</p>}
@@ -205,13 +257,13 @@ export function WorkspaceDetailPage() {
                     </div>
                     <label className="compact-field">
                       <span className="sr-only">Статус задачи {task.title}</span>
-                      <select value={task.status} onChange={(event) => handleTaskStatusChange(task.id, event.target.value as Task['status'])}>
+                      <select value={task.status} onChange={(event) => void handleTaskStatusChange(task, event.target.value as Task['status'])}>
                         <option value="todo">К выполнению</option>
                         <option value="in_progress">В работе</option>
                         <option value="done">Готово</option>
                       </select>
                     </label>
-                    <button className="icon-text-button" type="button" onClick={() => handleRemoveTask(task.id)}>Удалить</button>
+                    <button className="icon-text-button" type="button" onClick={() => void handleRemoveTask(task.apiId)}>Удалить</button>
                   </article>
                 ))}
               </div>
@@ -223,7 +275,7 @@ export function WorkspaceDetailPage() {
           <section className="data-section" aria-label="Участники пространства">
             <div className="member-list">
               {workspace.members.map((member) => (
-                <article className="member-row" key={member.id}>
+                <article className="member-row" key={member.userId}>
                   <div className="member-avatar" aria-hidden="true">{member.nickname.slice(0, 1).toUpperCase()}</div>
                   <div className="member-copy">
                     <h2>{member.nickname}</h2>
@@ -231,18 +283,14 @@ export function WorkspaceDetailPage() {
                   </div>
                   <label className="compact-field">
                     <span className="sr-only">Роль участника {member.nickname}</span>
-                    <select value={member.role} onChange={(event) => handleMemberRoleChange(member.id, event.target.value as MemberRole)}>
+                    <select value={member.role} onChange={(event) => void handleMemberRoleChange(member.userId, event.target.value as MemberRole)}>
                       <option value="owner">Владелец</option>
                       <option value="admin">Администратор</option>
                       <option value="member">Участник</option>
                       <option value="viewer">Наблюдатель</option>
                     </select>
                   </label>
-                  {member.role !== 'owner' && (
-                    <button className="icon-text-button" type="button" onClick={() => handleRemoveMember(member.id)}>
-                      Удалить
-                    </button>
-                  )}
+                  {member.role !== 'owner' && <button className="icon-text-button" type="button" onClick={() => void handleRemoveMember(member.userId)}>Удалить</button>}
                 </article>
               ))}
             </div>
@@ -253,28 +301,10 @@ export function WorkspaceDetailPage() {
       {isTaskOpen && (
         <Modal title="Новая задача" onClose={() => setIsTaskOpen(false)}>
           <form className="modal-form" onSubmit={handleCreateTask}>
-            <label className="form-field">
-              <span>Название</span>
-              <input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} autoFocus />
-            </label>
-            <label className="form-field">
-              <span>Описание <span className="optional-label">Необязательно</span></span>
-              <textarea value={taskDescription} onChange={(event) => setTaskDescription(event.target.value)} rows={3} />
-            </label>
-            <label className="form-field">
-              <span>Исполнитель</span>
-              <select value={taskAssignee} onChange={(event) => setTaskAssignee(event.target.value)}>
-                <option value="">Не назначен</option>
-                {workspace.members.map((member) => (
-                  <option value={member.email} key={member.id}>{member.nickname}</option>
-                ))}
-              </select>
-            </label>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <div className="modal-actions">
-              <button className="secondary-button" type="button" onClick={() => setIsTaskOpen(false)}>Отмена</button>
-              <button className="action-button" type="submit">Добавить задачу</button>
-            </div>
+            <label className="form-field"><span>Название</span><input value={taskTitle} onChange={(event) => setTaskTitle(event.target.value)} autoFocus /></label>
+            <label className="form-field"><span>Описание <span className="optional-label">необязательно</span></span><textarea value={taskDescription} onChange={(event) => setTaskDescription(event.target.value)} rows={3} /></label>
+            <label className="form-field"><span>Исполнитель</span><select value={taskAssignee} onChange={(event) => setTaskAssignee(event.target.value)}><option value="">Не назначен</option>{workspace.members.map((member) => <option value={member.userId} key={member.userId}>{member.nickname}</option>)}</select></label>
+            <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setIsTaskOpen(false)}>Отмена</button><button className="action-button" type="submit">Добавить задачу</button></div>
           </form>
         </Modal>
       )}
@@ -282,27 +312,10 @@ export function WorkspaceDetailPage() {
       {isMemberOpen && (
         <Modal title="Новый участник" onClose={() => setIsMemberOpen(false)}>
           <form className="modal-form" onSubmit={handleAddMember}>
-            <label className="form-field">
-              <span>Имя</span>
-              <input value={memberName} onChange={(event) => setMemberName(event.target.value)} autoFocus />
-            </label>
-            <label className="form-field">
-              <span>Email</span>
-              <input type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} />
-            </label>
-            <label className="form-field">
-              <span>Роль</span>
-              <select value={memberRole} onChange={(event) => setMemberRole(event.target.value as MemberRole)}>
-                <option value="admin">Администратор</option>
-                <option value="member">Участник</option>
-                <option value="viewer">Наблюдатель</option>
-              </select>
-            </label>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <div className="modal-actions">
-              <button className="secondary-button" type="button" onClick={() => setIsMemberOpen(false)}>Отмена</button>
-              <button className="action-button" type="submit">Добавить участника</button>
-            </div>
+            <label className="form-field"><span>Имя</span><input value={memberName} onChange={(event) => setMemberName(event.target.value)} autoFocus /></label>
+            <label className="form-field"><span>ID пользователя</span><input inputMode="numeric" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} /></label>
+            <label className="form-field"><span>Роль</span><select value={memberRole} onChange={(event) => setMemberRole(event.target.value as MemberRole)}><option value="admin">Администратор</option><option value="member">Участник</option><option value="viewer">Наблюдатель</option></select></label>
+            <div className="modal-actions"><button className="secondary-button" type="button" onClick={() => setIsMemberOpen(false)}>Отмена</button><button className="action-button" type="submit">Добавить участника</button></div>
           </form>
         </Modal>
       )}

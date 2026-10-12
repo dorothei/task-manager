@@ -45,7 +45,16 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
         {
             query = query.Where(x => x.Title.Contains(search) || (x.Description != null && x.Description.Contains(search)));
         }
-        return Ok(await query.OrderBy(x => x.Deadline).ThenBy(x => x.Priority).ToListAsync(ct));
+        var tasks = await query.ToListAsync(ct);
+        if (db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return Ok(tasks
+                .OrderBy(x => x.Deadline ?? DateTimeOffset.MaxValue)
+                .ThenBy(x => x.Priority)
+                .ThenBy(x => x.Id));
+        }
+
+        return Ok(tasks.OrderBy(x => x.Deadline).ThenBy(x => x.Priority).ThenBy(x => x.Id));
     }
 
     [HttpGet("{id:long}")]
@@ -112,21 +121,20 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
     {
         if (!await db.Tasks.AnyAsync(x => x.Id == id, ct))
             return NotFound();
-        return Ok(
-            await db
-                .TaskHistory.AsNoTracking()
-                .Where(x => x.TaskId == id)
-                .OrderByDescending(x => x.CreatedAt)
-                .Select(x => new TaskHistoryDto(
-                    x.Id,
-                    x.UserId,
-                    x.CreatedAt,
-                    x.Field,
-                    x.OldValue,
-                    x.NewValue
-                ))
-                .ToListAsync(ct)
-        );
+        var history = await db
+            .TaskHistory.AsNoTracking()
+            .Where(x => x.TaskId == id)
+            .Select(x => new TaskHistoryDto(
+                x.Id,
+                x.UserId,
+                x.CreatedAt,
+                x.Field,
+                x.OldValue,
+                x.NewValue
+            ))
+            .ToListAsync(ct);
+
+        return Ok(history.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id));
     }
 
     private bool TryGetActorId(out long actorId) =>

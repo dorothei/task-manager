@@ -6,8 +6,8 @@ import {
 } from 'react-router-dom'
 import { getIsAuthenticated } from './helpers/getisauth'
 import { LoginPage } from './pages/Login/Login'
-import { WorkspaceListPage } from './pages/Workspacelist/wslist'
-import { WorkspaceDetailPage } from './pages/Workspacedetail/wsdet'
+import { WorkspaceListPage } from './pages/Workspacelist/Wslist'
+import { WorkspaceDetailPage } from './pages/Workspacedetail/Wsdet'
 
 function ProtectedRoute() {
   return getIsAuthenticated() ? <Outlet /> : <Navigate to="/login" replace />

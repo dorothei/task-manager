@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title>Owlmighty</title>
+  <rect width="64" height="64" rx="14" fill="#f2c94c"/>
+  <path d="M16 28c0-10 7-17 16-17s16 7 16 17v14c0 7-7 11-16 11s-16-4-16-11V28Z" fill="#111"/>
+  <circle cx="25" cy="30" r="7" fill="#f2c94c"/>
+  <circle cx="39" cy="30" r="7" fill="#f2c94c"/>
+  <circle cx="25" cy="30" r="2.5" fill="#111"/>
+  <circle cx="39" cy="30" r="2.5" fill="#111"/>
+  <path d="m32 33 5 7h-10l5-7Z" fill="#f2c94c"/>
+</svg>

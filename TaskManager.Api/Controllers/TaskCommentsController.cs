@@ -13,7 +13,10 @@ public class TaskCommentsController(TaskManagerDbContext db) : ControllerBase
     public async Task<ActionResult<IEnumerable<TaskComment>>> List(long taskId, CancellationToken ct)
     {
         if (!await db.Tasks.AnyAsync(x => x.Id == taskId, ct)) return NotFound();
-        return Ok(await db.TaskComments.AsNoTracking().Where(x => x.TaskId == taskId).OrderBy(x => x.CreatedAt).ToListAsync(ct));
+        var comments = await db.TaskComments.AsNoTracking()
+            .Where(x => x.TaskId == taskId)
+            .ToListAsync(ct);
+        return Ok(comments.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id));
     }
 
     [HttpPost]

@@ -1,20 +1,34 @@
-import { useState, FormEvent } from "react"
-import { useNavigate, Link } from "react-router-dom"
-import { AUTH_KEY } from "../../constans/auth_key"
-import { CURRENT_EMAIL_KEY } from "../../constans/email_key"
-import { getRegisteredUsers } from "../../helpers/getregusers"
-import { getWorkspaces } from "../../helpers/getworkpaces"
-import { saveWorkspaces } from "../../helpers/saveworkspaces"
-import { Workspace } from "../../types/workspace"
-import { Modal } from "../../components/Modal"
+import { FormEvent, useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { api, toWorkspaceView } from '../../api/api'
+import { Modal } from '../../components/Modal'
+import { AUTH_KEY } from '../../constans/auth_key'
+import { CURRENT_EMAIL_KEY } from '../../constans/email_key'
+import { Workspace } from '../../types/workspace'
 
 export function WorkspaceListPage() {
   const navigate = useNavigate()
-  const [workspaces, setWorkspaces] = useState(getWorkspaces)
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [isLoading, setIsLoading] = useState(true)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    api.listWorkspaces()
+      .then((items) => {
+        if (active) setWorkspaces(items.map((item) => toWorkspaceView(item)))
+      })
+      .catch((requestError: Error) => {
+        if (active) setError(requestError.message)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+    return () => { active = false }
+  }, [])
 
   const handleLogout = () => {
     window.localStorage.removeItem(AUTH_KEY)
@@ -23,38 +37,28 @@ export function WorkspaceListPage() {
     navigate('/login', { replace: true })
   }
 
-  const handleCreateWorkspace = (event: FormEvent<HTMLFormElement>) => {
+  const handleCreateWorkspace = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-
     if (!name.trim()) {
-      setError('Введите название пространства.')
+      setError('Введите название рабочего пространства.')
       return
     }
 
-    const email = window.localStorage.getItem(CURRENT_EMAIL_KEY) ?? ''
-    const user = getRegisteredUsers().find((entry) => entry.email === email)
-    const workspace: Workspace = {
-      id: crypto.randomUUID(),
-      name: name.trim(),
-      description: description.trim(),
-      createdAt: new Date().toISOString(),
-      members: [{
-        id: crypto.randomUUID(),
-        email,
-        nickname: user?.nickname ?? email.split('@')[0] ?? 'Участник',
-        role: 'owner',
-      }],
-      tasks: [],
+    try {
+      const created = await api.createWorkspace({
+        name: name.trim(),
+        description: description.trim() || undefined,
+      })
+      const workspace = toWorkspaceView(created)
+      setWorkspaces((current) => [...current, workspace])
+      setIsCreateOpen(false)
+      setName('')
+      setDescription('')
+      setError('')
+      navigate(`/workspaces/${workspace.id}`)
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Не удалось создать пространство.')
     }
-    const nextWorkspaces = [...workspaces, workspace]
-
-    saveWorkspaces(nextWorkspaces)
-    setWorkspaces(nextWorkspaces)
-    setIsCreateOpen(false)
-    setName('')
-    setDescription('')
-    setError('')
-    navigate(`/workspaces/${workspace.id}`)
   }
 
   return (
@@ -78,10 +82,14 @@ export function WorkspaceListPage() {
           </button>
         </div>
 
-        {workspaces.length === 0 ? (
+        {isLoading ? (
+          <section className="empty-state"><p>Загрузка рабочих пространств...</p></section>
+        ) : error && workspaces.length === 0 ? (
+          <section className="empty-state"><p className="form-error" role="alert">{error}</p></section>
+        ) : workspaces.length === 0 ? (
           <section className="empty-state" aria-labelledby="empty-state-title">
             <h2 id="empty-state-title">Пока здесь пусто</h2>
-            <p>Создайте рабочее пространство, чтобы собрать команду и начать работу над проектами.</p>
+            <p>Создайте рабочее пространство, чтобы начать работу.</p>
             <button className="action-button empty-action" type="button" onClick={() => setIsCreateOpen(true)}>
               Создать пространство
             </button>
@@ -93,7 +101,7 @@ export function WorkspaceListPage() {
                 <div className="workspace-row-copy">
                   <h2>{workspace.name}</h2>
                   <p>{workspace.description || 'Без описания'}</p>
-                  <span>{workspace.members.length} участника · {workspace.tasks.length} задач</span>
+                  <span>{workspace.members.length} участников · {workspace.tasks.length} задач</span>
                 </div>
                 <Link className="secondary-button workspace-open-button" to={`/workspaces/${workspace.id}`}>
                   Открыть
@@ -112,7 +120,7 @@ export function WorkspaceListPage() {
               <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
             </label>
             <label className="form-field">
-              <span>Описание <span className="optional-label">Необязательно</span></span>
+              <span>Описание <span className="optional-label">необязательно</span></span>
               <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} />
             </label>
             {error && <p className="form-error" role="alert">{error}</p>}
