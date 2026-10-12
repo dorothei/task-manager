@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using TaskManager.Api.Data;
 using TaskManager.Api.DTOs;
 using TaskManager.Api.Models;
 
 namespace TaskManager.Api.Controllers;
 
-[ApiController]
+[ApiController, Authorize]
 public sealed class ProjectsController(TaskManagerDbContext dbContext) : ControllerBase
 {
     [HttpGet("api/workspaces/{wsId:long}/projects")]
@@ -247,8 +249,7 @@ public sealed class ProjectsController(TaskManagerDbContext dbContext) : Control
     private bool TryGetCurrentUserId(out long userId)
     {
         // Temporary identity until authentication is configured, matching WorkspacesController.
-        userId = 1;
-        return true;
+        return long.TryParse(User.FindFirstValue("sub"), out userId) && userId > 0;
     }
 
     private Task<bool> IsWorkspaceMemberAsync(long workspaceId, long userId, CancellationToken cancellationToken) =>

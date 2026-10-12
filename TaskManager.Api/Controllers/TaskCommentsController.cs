@@ -1,12 +1,14 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using TaskManager.Api.Data;
 using TaskManager.Api.Dtos;
 using TaskManager.Api.Models;
 
 namespace TaskManager.Api.Controllers;
 
-[ApiController, Route("api/tasks/{taskId:long}/comments")]
+[ApiController, Authorize, Route("api/tasks/{taskId:long}/comments")]
 public class TaskCommentsController(TaskManagerDbContext db) : ControllerBase
 {
     [HttpGet]
@@ -41,5 +43,5 @@ public class TaskCommentsController(TaskManagerDbContext db) : ControllerBase
         db.TaskComments.Remove(comment); await db.SaveChangesAsync(ct); return NoContent();
     }
 
-    private long ActorId() => long.TryParse(Request.Headers["X-User-Id"], out var id) && id > 0 ? id : 0;
+    private long ActorId() => long.TryParse(User.FindFirstValue("sub"), out var id) && id > 0 ? id : 0;
 }

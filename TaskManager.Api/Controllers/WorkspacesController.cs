@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TaskManager.Api.Data;
@@ -10,6 +11,7 @@ using TaskManager.Api.Models;
 namespace TaskManager.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/workspaces")]
 public sealed class WorkspacesController : ControllerBase
 {
@@ -356,8 +358,7 @@ public sealed class WorkspacesController : ControllerBase
     private bool TryGetCurrentUserId(out long userId)
     {
         // ВРЕМЕННЫЙ ХАРДКОД ДЛЯ ТЕСТОВ (Пользователь Артём из init.sql с ID = 1)
-        userId = 1;
-        return true;
+        return long.TryParse(User.FindFirstValue("sub"), out userId) && userId > 0;
 
         // убрать после настройки аутентификации
         // var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");

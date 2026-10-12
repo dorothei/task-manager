@@ -32,10 +32,12 @@ public static class DatabaseSeeder
             Id = 1,
             Name = "Локальный пользователь",
             Email = "local@example.com",
-            PasswordHash = "LOCAL_ONLY",
+            PasswordHash = string.Empty,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
+        user.PasswordHash = new Microsoft.AspNetCore.Identity.PasswordHasher<User>()
+            .HashPassword(user, "local-development-password");
         var workspace = new Workspace
         {
             Name = "Моё рабочее пространство",

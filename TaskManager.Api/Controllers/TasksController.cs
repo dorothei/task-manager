@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using TaskManager.Api.Data;
 using TaskManager.Api.Dtos;
 using TaskManager.Api.Models;
@@ -7,7 +9,7 @@ using TaskManager.Api.Services;
 
 namespace TaskManager.Api.Controllers;
 
-[ApiController, Route("api/tasks")]
+[ApiController, Authorize, Route("api/tasks")]
 public class TasksController(TaskManagerDbContext db, TaskService service) : ControllerBase
 {
     [HttpGet]
@@ -138,5 +140,5 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
     }
 
     private bool TryGetActorId(out long actorId) =>
-        long.TryParse(Request.Headers["X-User-Id"], out actorId) && actorId > 0;
+        long.TryParse(User.FindFirstValue("sub"), out actorId) && actorId > 0;
 }

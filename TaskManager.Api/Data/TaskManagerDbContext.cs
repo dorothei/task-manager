@@ -46,6 +46,7 @@ public sealed class TaskManagerDbContext(DbContextOptions<TaskManagerDbContext> 
             entity.Property(user => user.Id).HasColumnName("id").ValueGeneratedOnAdd();
             entity.Property(user => user.Name).HasColumnName("name").HasMaxLength(100).IsRequired();
             entity.Property(user => user.Email).HasColumnName("email").HasMaxLength(255).IsRequired();
+            entity.HasIndex(user => user.Email).IsUnique();
             entity.Property(user => user.PasswordHash).HasColumnName("password_hash").IsRequired();
             entity.Property(user => user.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(user => user.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("CURRENT_TIMESTAMP");
