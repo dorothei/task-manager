@@ -20,14 +20,22 @@ public sealed class AuthController(
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request, CancellationToken ct)
     {
-        var email = request.Email.Trim().ToLowerInvariant();
+        var email = NormalizeEmail(request.Email);
+        var name = request.Name.Trim();
+
+        if (string.IsNullOrWhiteSpace(name))
+            return BadRequest(new { message = "Имя не может быть пустым." });
+
+        if (string.IsNullOrWhiteSpace(email))
+            return BadRequest(new { message = "Email не может быть пустым." });
+
         if (await db.Users.AnyAsync(user => user.Email == email, ct))
             return Conflict(new { message = "Пользователь с таким email уже зарегистрирован." });
 
         var now = DateTimeOffset.UtcNow;
         var user = new User
         {
-            Name = request.Name.Trim(),
+            Name = name,
             Email = email,
             CreatedAt = now.UtcDateTime,
             UpdatedAt = now.UtcDateTime,
@@ -64,7 +72,10 @@ public sealed class AuthController(
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request, CancellationToken ct)
     {
-        var email = request.Email.Trim().ToLowerInvariant();
+        var email = NormalizeEmail(request.Email);
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(request.Password))
+            return Unauthorized(new { message = "Неверный email или пароль." });
+
         var user = await db.Users.SingleOrDefaultAsync(item => item.Email == email, ct);
 
         if (user is null || user.PasswordHash == "LOCAL_ONLY")
@@ -92,9 +103,14 @@ public sealed class AuthController(
         return Ok(CreateResponse(user));
     }
 
+    private static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
+
     private AuthResponse CreateResponse(User user)
     {
-        var key = configuration["Jwt:Key"] ?? Environment.GetEnvironmentVariable("JWT_KEY")!;
+        var key = configuration["Jwt:Key"] ?? Environment.GetEnvironmentVariable("JWT_KEY");
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException("JWT ключ не настроен.");
+
         var issuer = configuration["Jwt:Issuer"] ?? "TaskManager.Api";
         var audience = configuration["Jwt:Audience"] ?? "TaskManager.Frontend";
         var lifetime = configuration.GetValue("Jwt:AccessTokenMinutes", 30);

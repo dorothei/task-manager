@@ -1,5 +1,5 @@
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using TaskManager.Api.Data;
@@ -22,16 +22,20 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
         [FromQuery] DateTimeOffset? deadlineFrom,
         [FromQuery] DateTimeOffset? deadlineTo,
         [FromQuery] string? search,
-        CancellationToken ct
-    )
+        CancellationToken ct)
     {
         var query = db.Tasks.AsNoTracking().Where(x => x.ProjectId == projectId);
+        var isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+
         if (status is not null)
             query = query.Where(x => x.Status == status);
+
         if (priority is not null)
             query = query.Where(x => x.Priority == priority);
+
         if (assigneeId is not null)
             query = query.Where(x => x.AssigneeId == assigneeId);
+
         if (tags is { Length: > 0 })
         {
             foreach (var tag in tags)
@@ -39,24 +43,42 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
                 query = query.Where(x => x.Tags.Contains(tag));
             }
         }
-        if (deadlineFrom is not null)
+
+        if (!isSqlite && deadlineFrom is not null)
             query = query.Where(x => x.Deadline >= deadlineFrom);
-        if (deadlineTo is not null)
+
+        if (!isSqlite && deadlineTo is not null)
             query = query.Where(x => x.Deadline <= deadlineTo);
+
         if (!string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(x => x.Title.Contains(search) || (x.Description != null && x.Description.Contains(search)));
-        }
-        var tasks = await query.ToListAsync(ct);
-        if (db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true)
-        {
-            return Ok(tasks
-                .OrderBy(x => x.Deadline ?? DateTimeOffset.MaxValue)
-                .ThenBy(x => x.Priority)
-                .ThenBy(x => x.Id));
+            var text = search.Trim();
+            query = query.Where(x => x.Title.Contains(text)
+                || (x.Description != null && x.Description.Contains(text)));
         }
 
-        return Ok(tasks.OrderBy(x => x.Deadline).ThenBy(x => x.Priority).ThenBy(x => x.Id));
+        if (isSqlite)
+        {
+            var sqliteTasks = await query.ToListAsync(ct);
+            var filteredTasks = sqliteTasks
+                .Where(x => deadlineFrom is null
+                    || (x.Deadline.HasValue && x.Deadline.Value >= deadlineFrom.Value))
+                .Where(x => deadlineTo is null
+                    || (x.Deadline.HasValue && x.Deadline.Value <= deadlineTo.Value))
+                .OrderBy(x => x.Deadline ?? DateTimeOffset.MaxValue)
+                .ThenBy(x => x.Priority)
+                .ThenBy(x => x.Id);
+
+            return Ok(filteredTasks);
+        }
+
+        var tasks = await query
+            .OrderBy(x => x.Deadline)
+            .ThenBy(x => x.Priority)
+            .ThenBy(x => x.Id)
+            .ToListAsync(ct);
+
+        return Ok(tasks);
     }
 
     [HttpGet("{id:long}")]
@@ -67,14 +89,14 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
             .Include(x => x.Subtasks)
                 .ThenInclude(s => s.Subtasks)
             .SingleOrDefaultAsync(x => x.Id == id, ct);
+
         return task is null ? NotFound() : Ok(task);
     }
 
     [HttpPost]
     public async Task<ActionResult<ProjectTask>> Create(
         CreateTaskRequest request,
-        CancellationToken ct
-    )
+        CancellationToken ct)
     {
         if (!TryGetActorId(out var actorId))
             return Unauthorized();
@@ -84,16 +106,21 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
             var task = await service.CreateAsync(request, actorId, ct);
             return CreatedAtAction(nameof(Get), new { id = task.Id }, task);
         }
-        catch (KeyNotFoundException e) { return NotFound(new { message = e.Message }); }
-        catch (InvalidOperationException e) { return BadRequest(new { message = e.Message }); }
+        catch (KeyNotFoundException e)
+        {
+            return NotFound(new { message = e.Message });
+        }
+        catch (InvalidOperationException e)
+        {
+            return BadRequest(new { message = e.Message });
+        }
     }
 
     [HttpPatch("{id:long}")]
     public async Task<ActionResult<ProjectTask>> Update(
         long id,
         UpdateTaskRequest request,
-        CancellationToken ct
-    )
+        CancellationToken ct)
     {
         if (!TryGetActorId(out var actorId))
             return Unauthorized();
@@ -103,7 +130,10 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
             var task = await service.UpdateAsync(id, request, actorId, ct);
             return task is null ? NotFound() : Ok(task);
         }
-        catch (InvalidOperationException e) { return BadRequest(new { message = e.Message }); }
+        catch (InvalidOperationException e)
+        {
+            return BadRequest(new { message = e.Message });
+        }
     }
 
     [HttpDelete("{id:long}")]
@@ -118,11 +148,11 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
     [HttpGet("{id:long}/history")]
     public async Task<ActionResult<IEnumerable<TaskHistoryDto>>> History(
         long id,
-        CancellationToken ct
-    )
+        CancellationToken ct)
     {
         if (!await db.Tasks.AnyAsync(x => x.Id == id, ct))
             return NotFound();
+
         var history = await db
             .TaskHistory.AsNoTracking()
             .Where(x => x.TaskId == id)
@@ -132,11 +162,12 @@ public class TasksController(TaskManagerDbContext db, TaskService service) : Con
                 x.CreatedAt,
                 x.Field,
                 x.OldValue,
-                x.NewValue
-            ))
+                x.NewValue))
+            .OrderByDescending(x => x.CreatedAt)
+            .ThenByDescending(x => x.Id)
             .ToListAsync(ct);
 
-        return Ok(history.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id));
+        return Ok(history);
     }
 
     private bool TryGetActorId(out long actorId) =>
