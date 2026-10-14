@@ -24,34 +24,37 @@ public sealed class AuthController(
         if (await db.Users.AnyAsync(user => user.Email == email, ct))
             return Conflict(new { message = "Пользователь с таким email уже зарегистрирован." });
 
+        var now = DateTimeOffset.UtcNow;
         var user = new User
         {
             Name = request.Name.Trim(),
             Email = email,
-            CreatedAt = DateTime.UtcNow,
-            UpdatedAt = DateTime.UtcNow,
+            CreatedAt = now.UtcDateTime,
+            UpdatedAt = now.UtcDateTime,
         };
         user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
         db.Users.Add(user);
         await db.SaveChangesAsync(ct);
 
         var workspace = new Workspace
         {
             Name = $"Рабочее пространство {user.Name}",
-            CreatedAt = DateTimeOffset.UtcNow,
-            UpdatedAt = DateTimeOffset.UtcNow,
+            CreatedAt = now,
+            UpdatedAt = now,
         };
         db.Workspaces.Add(workspace);
-        await db.SaveChangesAsync(ct);
+
         db.WorkspaceMembers.Add(new WorkspaceMember
         {
-            WorkspaceId = workspace.Id,
+            Workspace = workspace,
             UserId = user.Id,
             Role = WorkspaceRole.Owner,
-            JoinedAt = DateTimeOffset.UtcNow,
+            JoinedAt = now,
         });
+
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
 
@@ -63,6 +66,7 @@ public sealed class AuthController(
     {
         var email = request.Email.Trim().ToLowerInvariant();
         var user = await db.Users.SingleOrDefaultAsync(item => item.Email == email, ct);
+
         if (user is null || user.PasswordHash == "LOCAL_ONLY")
             return Unauthorized(new { message = "Неверный email или пароль." });
 
@@ -75,6 +79,7 @@ public sealed class AuthController(
         {
             return Unauthorized(new { message = "Неверный email или пароль." });
         }
+
         if (verification == PasswordVerificationResult.Failed)
             return Unauthorized(new { message = "Неверный email или пароль." });
 
@@ -94,15 +99,30 @@ public sealed class AuthController(
         var audience = configuration["Jwt:Audience"] ?? "TaskManager.Frontend";
         var lifetime = configuration.GetValue("Jwt:AccessTokenMinutes", 30);
         var expiresAt = DateTime.UtcNow.AddMinutes(lifetime);
+
         var credentials = new SigningCredentials(
-            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)), SecurityAlgorithms.HmacSha256);
+            new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key)),
+            SecurityAlgorithms.HmacSha256);
+
+        var claims = new[]
+        {
+            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Email, user.Email),
+            new Claim("name", user.Name),
+        };
+
         var token = new JwtSecurityToken(
             issuer,
             audience,
-            [new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()), new Claim(JwtRegisteredClaimNames.Email, user.Email), new Claim("name", user.Name)],
+            claims,
             expires: expiresAt,
             signingCredentials: credentials);
 
-        return new AuthResponse(new JwtSecurityTokenHandler().WriteToken(token), expiresAt, user.Id, user.Name, user.Email);
+        return new AuthResponse(
+            new JwtSecurityTokenHandler().WriteToken(token),
+            expiresAt,
+            user.Id,
+            user.Name,
+            user.Email);
     }
 }
