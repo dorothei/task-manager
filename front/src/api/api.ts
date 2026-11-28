@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AUTH_KEY } from '../constans/auth_key'
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
@@ -62,7 +63,7 @@ async function request<T>(path: string, init: RequestInit, schema: z.ZodType<T>)
     ...init,
     headers: {
       ...jsonHeaders,
-      'X-User-Id': '1',
+      ...((localStorage.getItem(AUTH_KEY) || sessionStorage.getItem(AUTH_KEY)) ? { Authorization: 'Bearer ' + (localStorage.getItem(AUTH_KEY) || sessionStorage.getItem(AUTH_KEY)) } : {}),
       ...init.headers,
     },
   })
@@ -127,7 +128,11 @@ export function toTaskView(task: ApiTask): Task {
   }
 }
 
+const authSchema = z.object({ accessToken: z.string().min(1), email: z.string() })
+
 export const api = {
+  login: (email: string, password: string) => request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }, authSchema),
+  register: (email: string, name: string, password: string) => request('/api/auth/register', { method: 'POST', body: JSON.stringify({ email, name, password }) }, authSchema),
   listWorkspaces: () => request('/api/workspaces', { method: 'GET' }, array(workspaceSchema)),
   getWorkspace: (id: number) => request(`/api/workspaces/${id}`, { method: 'GET' }, workspaceSchema),
   createWorkspace: (payload: { name: string; description?: string }) => request(

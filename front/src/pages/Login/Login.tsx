@@ -3,8 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { AuthStep } from "./types/authstep"
 import { CURRENT_EMAIL_KEY } from "../../constans/email_key"
 import { AUTH_KEY } from "../../constans/auth_key"
-import { getRegisteredUsers } from "../../helpers/getregusers"
-import { USERS_KEY } from "../../constans/users_key"
+import { api } from "../../api/api"
 import { z } from "zod"
 
 const emailSchema = z.string().trim().email('Введите корректный email.')
@@ -18,14 +17,6 @@ const registrationSchema = z.object({
   email: emailSchema,
   nickname: z.string().trim().min(1, 'Введите никнейм.'),
   password: z.string().min(6, 'Пароль должен содержать минимум 6 символов.'),
-  confirmation: z.string(),
-}).refine((values) => values.password === values.confirmation, {
-  message: 'Пароли не совпадают.',
-  path: ['confirmation'],
-})
-
-const passwordResetSchema = z.object({
-  password: z.string().min(6, 'Новый пароль должен содержать минимум 6 символов.'),
   confirmation: z.string(),
 }).refine((values) => values.password === values.confirmation, {
   message: 'Пароли не совпадают.',
@@ -57,15 +48,15 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [notice, setNotice] = useState('')
 
-  const completeAuth = (authenticatedEmail: string) => {
+  const completeAuth = (authenticatedEmail: string, token: string) => {
     window.localStorage.setItem(CURRENT_EMAIL_KEY, authenticatedEmail)
 
     if (remember) {
-      window.localStorage.setItem(AUTH_KEY, 'true')
+      window.localStorage.setItem(AUTH_KEY, token)
       window.sessionStorage.removeItem(AUTH_KEY)
     } else {
       window.localStorage.removeItem(AUTH_KEY)
-      window.sessionStorage.setItem(AUTH_KEY, 'true')
+      window.sessionStorage.setItem(AUTH_KEY, token)
     }
 
     const destination = (location.state as { from?: string } | null)?.from ?? '/workspaces'
@@ -89,11 +80,10 @@ export function LoginPage() {
     setError('')
     setNotice('')
 
-    const userExists = getRegisteredUsers().some((user) => user.email === normalizedEmail)
-    setStep(userExists ? 'password' : 'register')
+    setStep('password')
   }
 
-  const handlePasswordSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const loginResult = loginSchema.safeParse({ email, password })
 
@@ -103,19 +93,15 @@ export function LoginPage() {
       return
     }
 
-    const user = getRegisteredUsers().find((entry) => entry.email === email)
-
-    if (!user || user.password !== password) {
-      setFieldErrors({})
-      setError('Проверьте пароль и попробуйте ещё раз.')
-      return
+    try {
+      const user = await api.login(loginResult.data.email, loginResult.data.password)
+      completeAuth(user.email, user.accessToken)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось войти.')
     }
-
-    setError('')
-    completeAuth(email)
   }
 
-  const handleRegisterSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleRegisterSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const registrationResult = registrationSchema.safeParse({ email, nickname, password, confirmation })
 
@@ -125,78 +111,16 @@ export function LoginPage() {
       return
     }
 
-    if (!nickname.trim()) {
-      setError('Введите никнейм.')
-      return
+    try {
+      const user = await api.register(registrationResult.data.email, registrationResult.data.nickname, registrationResult.data.password)
+      completeAuth(user.email, user.accessToken)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось зарегистрироваться.')
     }
-
-    if (password.length < 6) {
-      setError('Пароль должен содержать минимум 6 символов.')
-      return
-    }
-
-    if (password !== confirmation) {
-      setError('Пароли не совпадают.')
-      return
-    }
-
-    const users = getRegisteredUsers()
-    users.push({ email, nickname: nickname.trim(), password })
-    window.localStorage.setItem(USERS_KEY, JSON.stringify(users))
-    setFieldErrors({})
-    setError('')
-    completeAuth(email)
-  }
-
-  const handleResetSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const passwordResetResult = passwordResetSchema.safeParse({ password, confirmation })
-
-    if (!passwordResetResult.success) {
-      setFieldErrors(getFieldErrors(passwordResetResult.error.issues))
-      setError('')
-      return
-    }
-
-    if (password.length < 6) {
-      setError('Новый пароль должен содержать минимум 6 символов.')
-      return
-    }
-
-    if (password !== confirmation) {
-      setError('Пароли не совпадают.')
-      return
-    }
-
-    const users = getRegisteredUsers()
-    const userIndex = users.findIndex((user) => user.email === email)
-
-    if (userIndex === -1) {
-      setError('Аккаунт с таким email не найден.')
-      return
-    }
-
-    users[userIndex] = { ...users[userIndex], password }
-    window.localStorage.setItem(USERS_KEY, JSON.stringify(users))
-    setPassword('')
-    setConfirmation('')
-    setFieldErrors({})
-    setError('')
-    setNotice('Пароль изменён. Теперь войдите с новым паролем.')
-    setStep('password')
   }
 
   const resetToEmail = () => {
     setStep('email')
-    setError('')
-    setFieldErrors({})
-    setNotice('')
-    setPassword('')
-    setConfirmation('')
-  }
-
-  const startPasswordReset = () => {
-    setStep('reset')
     setError('')
     setFieldErrors({})
     setNotice('')
@@ -266,8 +190,8 @@ export function LoginPage() {
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="action-button" type="submit">Войти</button>
             </form>
-            <button className="back-link back-button" type="button" onClick={startPasswordReset}>
-              Забыли пароль?
+            <button className="back-link back-button" type="button" onClick={() => setStep('register')}>
+              Создать аккаунт
             </button>
             <button className="back-link back-button secondary-back" type="button" onClick={resetToEmail}>
               Назад
@@ -279,7 +203,7 @@ export function LoginPage() {
           <div className="auth-step" key="register">
             <div className="step-heading">
               <h1>Создайте аккаунт</h1>
-              <p>Похоже, вы ещё не зарегистрированы. Давайте начнём.</p>
+              <p>Введите данные для регистрации.</p>
             </div>
             <form className="auth-form" onSubmit={handleRegisterSubmit} noValidate>
               <label className="field">
@@ -323,44 +247,7 @@ export function LoginPage() {
           </div>
         )}
 
-        {step === 'reset' && (
-          <div className="auth-step" key="reset">
-            <div className="step-heading">
-              <h1>Сброс пароля</h1>
-              <p>{email}</p>
-            </div>
-            <form className="auth-form" onSubmit={handleResetSubmit} noValidate>
-              <label className="field">
-                <span className="sr-only">Новый пароль</span>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  placeholder="Новый пароль..."
-                  autoComplete="new-password"
-                  autoFocus
-                />
-              </label>
-              {fieldErrors.password && <p className="form-error" role="alert">{fieldErrors.password}</p>}
-              <label className="field">
-                <span className="sr-only">Подтверждение пароля</span>
-                <input
-                  type="password"
-                  value={confirmation}
-                  onChange={(event) => setConfirmation(event.target.value)}
-                  placeholder="Повторите новый пароль..."
-                  autoComplete="new-password"
-                />
-              </label>
-              {fieldErrors.confirmation && <p className="form-error" role="alert">{fieldErrors.confirmation}</p>}
-              {error && <p className="form-error" role="alert">{error}</p>}
-              <button className="action-button" type="submit">Сохранить пароль</button>
-            </form>
-            <button className="back-link back-button" type="button" onClick={() => setStep('password')}>
-              Назад ко входу
-            </button>
-          </div>
-        )}
+
       </section>
     </main>
   )

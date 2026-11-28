@@ -39,6 +39,19 @@ export function WorkspaceDetailPage() {
   const [memberEmail, setMemberEmail] = useState('')
   const [memberRole, setMemberRole] = useState<MemberRole>('member')
   const [error, setError] = useState('')
+  const [transferRole, setTransferRole] = useState<MemberRole | null>(null)
+  const [newOwnerId, setNewOwnerId] = useState('')
+  const [transferError, setTransferError] = useState('')
+  const [isTransferring, setIsTransferring] = useState(false)
+  const token = localStorage.getItem(AUTH_KEY) || sessionStorage.getItem(AUTH_KEY)
+  let currentUserId = 0
+  try {
+    currentUserId = Number(JSON.parse(atob((token || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub)
+  } catch {
+    currentUserId = 0
+  }
+  const currentRole = workspace?.members.find((member) => member.userId === currentUserId)?.role
+  const canManageMembers = currentRole === 'owner' || currentRole === 'admin'
 
   useEffect(() => {
     let active = true
@@ -149,6 +162,12 @@ export function WorkspaceDetailPage() {
   }
 
   const handleMemberRoleChange = async (userId: number, role: MemberRole) => {
+    if (userId === currentUserId && currentRole === 'owner' && role !== 'owner') {
+      setTransferRole(role)
+      setNewOwnerId('')
+      setTransferError('')
+      return
+    }
     try {
       const updated = await api.changeMemberRole(numericWorkspaceId, userId, roleToApi[role])
       setWorkspace((current) => current ? {
@@ -160,6 +179,53 @@ export function WorkspaceDetailPage() {
       setError('')
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Не удалось изменить роль.')
+    }
+  }
+
+  const handleTransferOwnership = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const userId = Number(newOwnerId)
+    if (!transferRole || !workspace?.members.some((member) => member.userId === userId && userId !== currentUserId)) {
+      setTransferError('Выберите нового владельца.')
+      return
+    }
+
+    setIsTransferring(true)
+    setTransferError('')
+    try {
+      await api.changeMemberRole(numericWorkspaceId, userId, 'Owner')
+      setWorkspace((current) => current ? {
+        ...current,
+        members: current.members.map((member) => member.userId === userId ? { ...member, role: 'owner' } : member),
+      } : current)
+      const updated = await api.changeMemberRole(numericWorkspaceId, currentUserId, roleToApi[transferRole])
+      setWorkspace((current) => current ? {
+        ...current,
+        members: current.members.map((member) => member.userId === currentUserId
+          ? { ...member, role: updated.role.toLowerCase() as MemberRole }
+          : member),
+      } : current)
+      setTransferRole(null)
+      setError('')
+    } catch {
+      try {
+        const updated = await api.getWorkspace(numericWorkspaceId)
+        setWorkspace((current) => current ? { ...current, members: toWorkspaceView(updated).members } : current)
+        const newOwner = updated.members.find((member) => member.userId === userId)
+        const currentMember = updated.members.find((member) => member.userId === currentUserId)
+        if (newOwner?.role === 'Owner' && currentMember?.role === roleToApi[transferRole]) {
+          setTransferRole(null)
+          setError('')
+        } else if (newOwner?.role === 'Owner') {
+          setTransferError('Новый владелец назначен, но изменить вашу роль не удалось. Повторите попытку.')
+        } else {
+          setTransferError('Не удалось передать владение. Проверьте соединение и повторите попытку.')
+        }
+      } catch {
+        setTransferError('Не удалось проверить результат передачи. Обновите страницу перед повторной попыткой.')
+      }
+    } finally {
+      setIsTransferring(false)
     }
   }
 
@@ -231,9 +297,9 @@ export function WorkspaceDetailPage() {
               Участники <span>{workspace.members.length}</span>
             </button>
           </div>
-          <button className="secondary-button" type="button" onClick={() => { setError(''); activeTab === 'tasks' ? setIsTaskOpen(true) : setIsMemberOpen(true) }}>
+          {(activeTab === 'tasks' || canManageMembers) && <button className="secondary-button" type="button" onClick={() => { setError(''); activeTab === 'tasks' ? setIsTaskOpen(true) : setIsMemberOpen(true) }}>
             {activeTab === 'tasks' ? 'Добавить задачу' : 'Добавить участника'}
-          </button>
+          </button>}
         </div>
 
         {error && <p className="form-error" role="alert">{error}</p>}
@@ -273,6 +339,7 @@ export function WorkspaceDetailPage() {
 
         {activeTab === 'members' && (
           <section className="data-section" aria-label="Участники пространства">
+            {!canManageMembers && <p>Добавлять участников и изменять роли могут владелец и администратор пространства.</p>}
             <div className="member-list">
               {workspace.members.map((member) => (
                 <article className="member-row" key={member.userId}>
@@ -283,20 +350,35 @@ export function WorkspaceDetailPage() {
                   </div>
                   <label className="compact-field">
                     <span className="sr-only">Роль участника {member.nickname}</span>
-                    <select value={member.role} onChange={(event) => void handleMemberRoleChange(member.userId, event.target.value as MemberRole)}>
-                      <option value="owner">Владелец</option>
+                    <select value={member.role} disabled={!canManageMembers || (currentRole === 'admin' && member.role === 'owner')} onChange={(event) => void handleMemberRoleChange(member.userId, event.target.value as MemberRole)}>
+                      <option value="owner" disabled={currentRole !== 'owner'}>Владелец</option>
                       <option value="admin">Администратор</option>
                       <option value="member">Участник</option>
                       <option value="viewer">Наблюдатель</option>
                     </select>
                   </label>
-                  {member.role !== 'owner' && <button className="icon-text-button" type="button" onClick={() => void handleRemoveMember(member.userId)}>Удалить</button>}
+                  {canManageMembers && member.role !== 'owner' && <button className="icon-text-button" type="button" onClick={() => void handleRemoveMember(member.userId)}>Удалить</button>}
                 </article>
               ))}
             </div>
           </section>
         )}
       </main>
+
+      {transferRole && (
+        <Modal title="Передача владения" onClose={() => { if (!isTransferring) setTransferRole(null) }}>
+          <form className="modal-form" onSubmit={handleTransferOwnership}>
+            {workspace.members.some((member) => member.userId !== currentUserId) ? (
+              <>
+                <p>Чтобы изменить свою роль, передайте владение другому участнику. Выберите нового владельца.</p>
+                <label className="form-field"><span>Новый владелец</span><select value={newOwnerId} onChange={(event) => setNewOwnerId(event.target.value)} disabled={isTransferring}><option value="">Выберите участника</option>{workspace.members.filter((member) => member.userId !== currentUserId).map((member) => <option value={member.userId} key={member.userId}>{member.nickname}</option>)}</select></label>
+              </>
+            ) : <p>В пространстве нет других участников. Сначала добавьте участника, которому сможете передать владение.</p>}
+            {transferError && <p className="form-error" role="alert">{transferError}</p>}
+            <div className="modal-actions"><button className="secondary-button" type="button" disabled={isTransferring} onClick={() => setTransferRole(null)}>Отмена</button>{workspace.members.some((member) => member.userId !== currentUserId) && <button className="action-button" type="submit" disabled={isTransferring || !newOwnerId}>{isTransferring ? 'Передача...' : 'Передать владение'}</button>}</div>
+          </form>
+        </Modal>
+      )}
 
       {isTaskOpen && (
         <Modal title="Новая задача" onClose={() => setIsTaskOpen(false)}>
