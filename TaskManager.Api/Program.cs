@@ -13,15 +13,23 @@ using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var databaseProvider = builder.Configuration["Database:Provider"] ?? "Sqlite";
+var databaseProvider = builder.Environment.IsProduction() ? "Postgres" : builder.Configuration["Database:Provider"] ?? "Sqlite";
 var usePostgres = databaseProvider.Equals("Postgres", StringComparison.OrdinalIgnoreCase);
 
 if (usePostgres)
 {
-    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-        ?? Environment.GetEnvironmentVariable("DATABASE_URL")
+    var connectionString = Environment.GetEnvironmentVariable("DATABASE_URL")
+        ?? (builder.Environment.IsDevelopment() ? builder.Configuration.GetConnectionString("DefaultConnection") : null)
         ?? throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection or DATABASE_URL.");
 
+    if (connectionString.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) || connectionString.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
+    {
+        var uri = new Uri(connectionString);
+        if (!string.IsNullOrEmpty(uri.Query))
+            throw new InvalidOperationException("DATABASE_URL query parameters are not supported; use an Npgsql connection string if needed.");
+        var credentials = uri.UserInfo.Split(':', 2);
+        connectionString = new NpgsqlConnectionStringBuilder { Host = uri.Host, Port = uri.Port > 0 ? uri.Port : 5432, Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')), Username = Uri.UnescapeDataString(credentials[0]), Password = credentials.Length > 1 ? Uri.UnescapeDataString(credentials[1]) : string.Empty }.ConnectionString;
+    }
     var dataSourceBuilder = new NpgsqlDataSourceBuilder(connectionString);
     dataSourceBuilder.MapEnum<WorkspaceRole>("workspace_role");
     dataSourceBuilder.MapEnum<ProjectStatus>("project_status");
@@ -61,8 +69,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 builder.Services.AddAuthorization();
 builder.Services.AddScoped<Microsoft.AspNetCore.Identity.IPasswordHasher<User>, Microsoft.AspNetCore.Identity.PasswordHasher<User>>();
+var frontendOrigin = builder.Configuration["FRONTEND_ORIGIN"];
+if (builder.Environment.IsProduction() && string.IsNullOrWhiteSpace(frontendOrigin))
+    throw new InvalidOperationException("Configure FRONTEND_ORIGIN.");
+var origins = builder.Environment.IsDevelopment() ? new[] { "http://localhost:5173", "https://localhost:5173" } : new[] { frontendOrigin!.TrimEnd('/') };
 builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
-    policy.WithOrigins("http://localhost:5173", "https://localhost:5173")
+    policy.WithOrigins(origins)
         .AllowAnyHeader()
         .AllowAnyMethod()));
 builder.Services.AddEndpointsApiExplorer();
@@ -83,7 +95,8 @@ builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-await DatabaseSeeder.SeedAsync(app.Services);
+if (app.Environment.IsDevelopment())
+    await DatabaseSeeder.SeedAsync(app.Services);
 
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
@@ -96,7 +109,7 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         await context.Response.WriteAsJsonAsync(new
         {
-            message = "База данных недоступна. Запустите PostgreSQL на localhost:5432 и повторите запрос."
+            message = "База данных недоступна."
         });
         return;
     }
@@ -115,6 +128,17 @@ app.UseCors("frontend");
 app.UseAuthentication();
 app.UseAuthorization();
 
+app.MapGet("/health", async (TaskManagerDbContext db, CancellationToken ct) =>
+{
+    try
+    {
+        if (!await db.Database.CanConnectAsync(ct)) return Results.StatusCode(503);
+        if (!db.Database.IsNpgsql()) return Results.Ok(new { status = "ok" });
+        var exists = await db.Database.SqlQueryRaw<int>("SELECT 1 AS \"Value\" FROM owl_schema_version WHERE version = 1").AnyAsync(ct);
+        return exists ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503);
+    }
+    catch { return Results.StatusCode(503); }
+});
 app.MapControllers();
 
 app.Run();

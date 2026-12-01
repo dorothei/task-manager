@@ -1,0 +1,36 @@
+databases:
+  - name: owlmighty-db
+    databaseName: taskmanager
+    postgresMajorVersion: "16"
+    plan: basic-256mb
+
+services:
+  - type: web
+    name: owlmighty-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: owlmighty-db
+          property: connectionString
+      - key: JWT_KEY
+        generateValue: true
+      - key: FRONTEND_ORIGIN
+        sync: false
+  - type: web
+    name: owlmighty-frontend
+    runtime: static
+    rootDir: front
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        sync: false
+      - key: NODE_VERSION
+        value: 22.22.2
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
